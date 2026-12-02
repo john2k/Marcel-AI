@@ -364,9 +364,10 @@ def get_services_status():
     status = {
         "chat": {
             "name": "Chat IA & LLM",
-            "active": check_systemd("ollama") and check_docker("open-webui"),
+            "active": (check_systemd("ollama") or check_systemd("olala")) and check_docker("open-webui"),
             "components": {
                 "ollama": check_systemd("ollama"),
+                "olala_gpu": check_systemd("olala"),
                 "open-webui": check_docker("open-webui")
             }
         },
@@ -415,10 +416,11 @@ def get_logs():
     service_name = ""
     
     if category == "chat":
-        service_name = "Open WebUI & Ollama"
+        service_name = "Open WebUI, Ollama & Olala GPU"
         w_logs = run_bash(f"docker logs open-webui --tail {lines} 2>&1")
         o_logs = run_bash(f"journalctl -u ollama -n {lines} --no-pager")
-        raw_logs = f"=== OPEN WEBUI DOCKER LOGS ===\n{w_logs}\n\n=== OLLAMA SERVICE LOGS ===\n{o_logs}"
+        l_logs = run_bash(f"journalctl -u olala -n {lines} --no-pager")
+        raw_logs = f"=== OPEN WEBUI DOCKER LOGS ===\n{w_logs}\n\n=== OLALA VULKAN GPU LOGS ===\n{l_logs}\n\n=== OLLAMA SERVICE LOGS ===\n{o_logs}"
     
     elif category == "code":
         service_name = "Vibe Coder & Workspace"
@@ -606,8 +608,8 @@ EXPLICATION: <Explique en bon français ce que ces actions vont régler>"""
 
     if "RESTART_SERVICE" in actions_to_take or "RESTART_DOCKER" in actions_to_take:
         if category == "chat":
-            run_bash("systemctl restart ollama && docker restart open-webui")
-            executed_steps.append("🔄 Service Ollama et conteneur Open WebUI redémarrés")
+            run_bash("systemctl restart ollama olala && docker restart open-webui")
+            executed_steps.append("🔄 Services Ollama, Olala GPU et conteneur Open WebUI redémarrés")
         elif category == "image":
             run_bash("systemctl restart fooocus comfyui")
             executed_steps.append("🔄 Services Fooocus et ComfyUI relancés proprement")
@@ -641,7 +643,7 @@ def restart_service():
     category = data.get("category", "").lower()
     
     commands = {
-        "chat": "systemctl restart ollama && docker restart open-webui",
+        "chat": "systemctl restart ollama olala && docker restart open-webui",
         "image": "systemctl restart fooocus comfyui",
         "voix": "docker restart kokoro-tts",
         "code": "systemctl restart ollama",
@@ -665,7 +667,8 @@ def clear_service_logs():
     if category in ["chat", "all"]:
         run_bash("truncate -s 0 $(docker inspect --format='{{.LogPath}}' open-webui 2>/dev/null) 2>/dev/null")
         run_bash("journalctl -u ollama --rotate 2>/dev/null && journalctl -u ollama --vacuum-time=1s 2>/dev/null")
-        actions_taken.append("Logs Chat & Ollama réinitialisés")
+        run_bash("journalctl -u olala --rotate 2>/dev/null && journalctl -u olala --vacuum-time=1s 2>/dev/null")
+        actions_taken.append("Logs Chat, Ollama & Olala GPU réinitialisés")
         
     if category in ["image", "all"]:
         run_bash("journalctl -u fooocus --rotate 2>/dev/null && journalctl -u fooocus --vacuum-time=1s 2>/dev/null")
@@ -767,6 +770,16 @@ def get_system_stats():
             if models:
                 m_names = [m.get('name', 'Modèle') for m in models]
                 active_tasks.append(f"Inférence LLM ({', '.join(m_names)})")
+    except:
+        pass
+
+    # Check Olala (Vulkan GPU)
+    try:
+        r = requests.get('http://127.0.0.1:8081/slots', timeout=0.5)
+        if r.status_code == 200:
+            slots = r.json()
+            if any(s.get('is_processing') for s in slots):
+                active_tasks.append("Inférence GPU (Olala v1.0 Mini)")
     except:
         pass
 
